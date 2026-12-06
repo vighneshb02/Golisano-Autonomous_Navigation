@@ -1,0 +1,340 @@
+#!/usr/bin/python3
+
+from os.path import join
+from xacro import parse, process_doc
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import (
+    LaunchConfiguration,
+    Command,
+    PathJoinSubstitution,
+    TextSubstitution,
+    PythonExpression,
+    EqualsSubstitution,
+    NotEqualsSubstitution,
+)
+from launch_ros.actions import Node
+from ament_index_python.packages import get_package_share_directory
+from launch.conditions import IfCondition
+from random import random
+
+INITIAL_POSES = [(43, 73.3, -1.57),(66, 73.3, 1.57),(20, 10, 0),(43, 43, -1.57)]
+BONUS_POSES = [(43, 60, 1), (66, 85, -1.57), (43,35,0)]
+
+def create_namespace_node(context):
+    robot_namespace = LaunchConfiguration("robot_namespace", default="")
+    start_loc = LaunchConfiguration('start')
+    start_perf = int(start_loc.perform(context))-1
+    exact = LaunchConfiguration('exact')
+    exact_perf = exact.perform(context)
+    print(start_perf)
+    
+    if start_perf >= len(INITIAL_POSES):
+        start_perf -= len(INITIAL_POSES)
+        print(start_perf)
+        x = BONUS_POSES[start_perf][0]
+        y = BONUS_POSES[start_perf][1]
+        yaw = BONUS_POSES[start_perf][2]
+    else:        
+        x = INITIAL_POSES[start_perf][0]
+        y = INITIAL_POSES[start_perf][1]
+        yaw = INITIAL_POSES[start_perf][2]
+
+    if exact_perf == "False":
+        x += random()-0.5
+        y += random()-0.5
+        yaw += (random()-0.5)*0.2
+
+    return [Node(
+        package="ros_gz_sim",
+        executable="create",
+        namespace=robot_namespace,
+        arguments=[
+            "-topic",
+            "robot_description",
+            "-name",
+            robot_namespace,
+            "-allow_renaming",
+            "true",
+            "-z",
+            "0.28",
+            "-x",
+            str(x),
+            "-y",
+            str(y),
+            "-Y",
+            str(yaw),
+        ],
+        condition=IfCondition(
+            NotEqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )]
+
+def create_entity_node(context):
+    robot_namespace = LaunchConfiguration("robot_namespace", default="")
+    start_perf = int(LaunchConfiguration('start').perform(context))-1
+    exact = LaunchConfiguration('exact')
+    exact_perf = exact.perform(context)
+    
+    if start_perf >= len(INITIAL_POSES):
+        start_perf -= len(INITIAL_POSES)
+        print(start_perf)
+        x = BONUS_POSES[start_perf][0]
+        y = BONUS_POSES[start_perf][1]
+        yaw = BONUS_POSES[start_perf][2]
+    else:        
+        x = INITIAL_POSES[start_perf][0]
+        y = INITIAL_POSES[start_perf][1]
+        yaw = INITIAL_POSES[start_perf][2]
+
+    if exact_perf == "False":
+        print('moving')
+        x += random()-0.5
+        y += random()-0.5
+        yaw += (random()-0.5)*0.2
+
+    return [Node(
+        package="ros_gz_sim",
+        executable="create",
+        namespace=robot_namespace,
+        arguments=[
+            "-topic",
+            "robot_description",
+            "-name",
+            "pioneer",
+            "-allow_renaming",
+            "true",
+            "-z",
+            "0.28",
+            "-x",
+            str(x),
+            "-y",
+            str(y),
+            "-Y",
+            str(yaw),
+        ],
+        condition=IfCondition(
+            EqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )]
+    
+def generate_launch_description():
+    this_package_path = get_package_share_directory("p3dx_gazebo")
+    p3dx_description_path = get_package_share_directory("p3dx_description")
+    world_name = LaunchConfiguration("world_name", default="warehouse_world")
+    start_loc = LaunchConfiguration("start", default="1")
+    exactness = LaunchConfiguration("exact", default=True)
+    camera_enabled = LaunchConfiguration("camera_enabled", default=True)
+    lidar_enabled = LaunchConfiguration("lidar_enabled", default=True)
+    odometry_source = LaunchConfiguration("odometry_source", default="encoders")
+    robot_namespace = LaunchConfiguration("robot_namespace", default="")
+
+    robot_state_publisher_namespace = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        name="robot_state_publisher",
+        namespace=robot_namespace,
+        parameters=[
+            {
+                "frame_prefix": [robot_namespace, TextSubstitution(text="/")],
+                "robot_description": Command(
+                    [
+                        "xacro ",
+                        join(p3dx_description_path, "urdf/p3dx/pioneer3dx.xacro"),
+                        " camera_enabled:=",
+                        camera_enabled,
+                        " lidar_enabled:=",
+                        lidar_enabled,
+                        " odometry_source:=",
+                        odometry_source,
+                        " robot_namespace:=",
+                        robot_namespace,
+                    ]
+                ),
+            }
+        ],
+        remappings=[
+            ("/joint_states", "joint_states"),
+        ],
+        condition=IfCondition(
+            NotEqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )
+
+    robot_state_publisher = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        name="robot_state_publisher",
+        namespace=robot_namespace,
+        parameters=[
+            {
+                "robot_description": Command(
+                    [
+                        "xacro ",
+                        join(p3dx_description_path, "urdf/p3dx/pioneer3dx.xacro"),
+                        " camera_enabled:=",
+                        camera_enabled,
+                        " lidar_enabled:=",
+                        lidar_enabled,
+                        " odometry_source:=",
+                        odometry_source,
+                        " robot_namespace:=",
+                        robot_namespace,
+                    ]
+                )
+            }
+        ],
+        remappings=[
+            ("/joint_states", "joint_states"),
+        ],
+        condition=IfCondition(
+            EqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )
+
+    gz_spawn_entity_namespace = OpaqueFunction(function=create_namespace_node)
+
+    gz_spawn_entity = OpaqueFunction(function=create_entity_node)
+
+    gz_ros2_bridge_namespace = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        namespace=robot_namespace,
+        arguments=[
+            PathJoinSubstitution(
+                [
+                    robot_namespace,
+                    "RosAria/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist",
+                ]
+            ),
+            PathJoinSubstitution(
+                [
+                    robot_namespace,
+                    "RosAria/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+                ]
+            ),
+            PathJoinSubstitution(
+                [
+                    robot_namespace,
+                    "scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+                ]
+            ),
+            PathJoinSubstitution(
+                [robot_namespace, "camera/image_raw@sensor_msgs/msg/Image[gz.msgs.Image"]
+            ),
+            PathJoinSubstitution(
+                [
+                    robot_namespace,
+                    "camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+                ]
+            ),
+            PathJoinSubstitution(
+                [robot_namespace, "imu/data@sensor_msgs/msg/Imu[gz.msgs.IMU"]
+            ),
+            PathJoinSubstitution(
+                [
+                    "/world",
+                    world_name,
+                    "model",
+                    robot_namespace,
+                    "joint_state@sensor_msgs/msg/JointState[gz.msgs.Model",
+                ]
+            ),
+        ],
+        remappings=[
+            (
+                PathJoinSubstitution(
+                    ["/", robot_namespace, robot_namespace, "RosAria/cmd_vel"]
+                ),
+                "RosAria/cmd_vel",
+            ),
+            (
+                PathJoinSubstitution(
+                    ["/", robot_namespace, robot_namespace, "RosAria/odom"]
+                ),
+                "RosAria/odom",
+            ),
+            (
+                PathJoinSubstitution(["/", robot_namespace, robot_namespace, "scan"]),
+                "scan",
+            ),
+            (
+                PathJoinSubstitution(["/", robot_namespace, robot_namespace, "camera/image_raw"]),
+                "camera/image_raw",
+            ),
+            (
+                PathJoinSubstitution(
+                    ["/", robot_namespace, robot_namespace, "camera/camera_info"]
+                ),
+                "camera/camera_info",
+            ),
+            (
+                PathJoinSubstitution(["/", robot_namespace, robot_namespace, "imu/data"]),
+                "imu/data",
+            ),
+            (
+                PathJoinSubstitution(
+                    ["/world", world_name, "model", robot_namespace, "joint_state"]
+                ),
+                "joint_states",
+            ),
+        ],
+        condition=IfCondition(
+            NotEqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )
+
+    gz_ros2_bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        arguments=[
+            "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
+            "/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V",
+            "/RosAria/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist",
+            "/RosAria/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+            "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+            "/camera/image_raw@sensor_msgs/msg/Image[gz.msgs.Image",
+            "/camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+            "/imu/data@sensor_msgs/msg/Imu[gz.msgs.IMU",
+            PathJoinSubstitution(
+                [
+                    "/world",
+                    world_name,
+                    "model/pioneer/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model",
+                ]
+            ),
+        ],
+        remappings=[
+            # ('/RosAria/cmd_vel', '/cmd_vel'),
+            # ('/RosAria/odom', '/odom'),
+            (
+                PathJoinSubstitution(
+                    ["/world", world_name, "model/pioneer/joint_state"]
+                ),
+                "joint_states",
+            ),
+        ],
+        condition=IfCondition(
+            EqualsSubstitution(LaunchConfiguration("robot_namespace"), "")
+        ),
+    )
+
+    ld = LaunchDescription(
+        [
+            DeclareLaunchArgument("world_name", default_value=world_name),
+            DeclareLaunchArgument("camera_enabled", default_value=camera_enabled),
+            DeclareLaunchArgument("lidar_enabled", default_value=lidar_enabled),
+            DeclareLaunchArgument("odometry_source", default_value=odometry_source),
+            DeclareLaunchArgument("start", default_value="0"),
+            DeclareLaunchArgument("exact", default_value=exactness),
+            DeclareLaunchArgument("robot_namespace", default_value=""),
+            robot_state_publisher,
+            robot_state_publisher_namespace,
+            gz_ros2_bridge,
+            gz_ros2_bridge_namespace,
+        ]
+    )
+    ld.add_action(gz_spawn_entity)
+    ld.add_action(gz_spawn_entity_namespace)
+    return ld
+
